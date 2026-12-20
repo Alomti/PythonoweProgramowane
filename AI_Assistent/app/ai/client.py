@@ -7,28 +7,55 @@ if str(pp) not in sys.path:
 
 from google import genai
 from google.genai.errors import APIError
-from AI_Assistent.config.loadenv import API_KEY, AI_MODEL
-from AI_Assistent.app.ai.models import AIResponse, SummaryResponse
-from AI_Assistent.app.services.saveJsonService import save_json, load_history_from_json
+from AI_Assistent.config.loadenv import API_KEY
+from AI_Assistent.app.ai.response_models import AIResponse, SummaryResponse
+from AI_Assistent.app.services.saveJsonService import save_json, load_history_from_json, read_json
 from AI_Assistent.app.ai.embeddings_RAG import rag_search
 import json
 import httpx
-import time
+from asyncio import sleep
+from datetime import datetime
 
 historydir = Path(__file__).parents[1] / 'history'
 corrupted = Path(historydir / 'corrupted')
 class AiChat():
-    def __init__(self, ai_model, response_model, instructions, chatname):
+    def __init__(self, ai_model: str, instructions: str, chatname: str, history: list, history_serialized: list):
         self.model = ai_model
         self.chatfile = historydir / (chatname + '.json')
+        self.history = history
+        # historia zserializowana do obiektów czystego pythona żeby json potrafił na niej robić operacje
+        self.history_serialized = history_serialized
+        self.instructions = instructions
+        self.config = genai.types.GenerateContentConfig(
+            system_instruction=self.instructions,
+            response_mime_type='application/json',
+            response_schema=AIResponse,
+            max_output_tokens=3000,
+            tools=[rag_search]
+        )
+        self.client = genai.Client(api_key=API_KEY).aio
+        self.chat = self.client.chats.create(
+            model=self.model,
+            config=self.config,
+            history=self.history
+        )
+
+    @classmethod
+    async def create_AiChat(cls, ai_model, instructions, chatname):
+        chatfile = historydir / (chatname + '.json')
+        history_serialized = []
+        history =[]
         try:
-            self.history = load_history_from_json(self.chatfile)
+            history_serialized = await read_json(chatfile)
+            history = load_history_from_json(history_serialized)
             # próba naprawy pliku historii gdy coś nie tak
+        except FileNotFoundError as e:
+            history = []
         except json.JSONDecodeError as e:
             try:
                 print(f'Error {e}. With loading chat history.')
-                Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}.json'))
-                filetext = Path(corrupted / (chatname + '.json')).read_text(encoding='utf-8')
+                new_corrupted = Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}_{datetime.now().strftime("%Y-%m-%d %H-%M")}.json'))
+                filetext = new_corrupted.read_text(encoding='utf-8')
                 filelines = filetext.splitlines()
                 error_line = e.lineno
                 start = max(0, error_line - 3)
@@ -60,94 +87,87 @@ class AiChat():
                         recovered_history.append(part)
                     except json.JSONDecodeError:
                         break 
-                save_json(self.chatfile, recovered_history)
-                self.history = load_history_from_json(self.chatfile)
+                await save_json(chatfile, recovered_history)
+                history_serialized = recovered_history
+                history = load_history_from_json(history_serialized)
             except UnicodeDecodeError as e:
                 print(f'Error {e} with attempt of recover chat data.')
-                self.history = []
-        except (FileNotFoundError, PermissionError) as e:
-            Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}.json'))
+        except PermissionError as e:
+            Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}_{datetime.now().strftime("%Y-%m-%d %H-%M")}.json'))
             print(f'Error {e} when trying to load chat.')
-            self.history = []
         except OSError as e:
-            Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}.json'))
+            Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}_{datetime.now().strftime("%Y-%m-%d %H-%M")}.json'))
             print(f'Error {e} when trying to load chat.')
-            self.history = []
         except Exception as e:
-            Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}.json'))
+            Path(historydir / f'{chatname}.json').replace(Path(corrupted / f'{chatname}_{datetime.now().strftime("%Y-%m-%d %H-%M")}.json'))
             print(f'Unexpected error: {e} with loading history.')
-            self.history = []
-        # historia zserializowana do obiektów czystego pythona żeby json potrafił na niej robić operacje
-        self.history_serialized = []
-        if self.history != []:
-            for i in self.history:
-                message = {}
-                message['role'] = i.role
+        return cls(ai_model, instructions, chatname, history, history_serialized)
+
+    async def add_file(self, user_file):
+        try:
+            file = Path(user_file)
+            self.file = await self.client.files.upload(file=file)
+            return {
+                'file_name': file.name,
+                'mime_type': self.file.mime_type,
+                'file_uri': self.file.uri
+            }
+        except APIError as e:
+            match e.code:
+                case 429:
+                    return 'Reached 20 GB limit on google servers. Wait 48h since sending first file to free space on servers.'
+                case 400:
+                    return 'File exceeds 2GB or is empty or has an unrecognized or unsupported type.'
+                case 401 | 403:
+                    return 'Wrong API key or insufficient permissions'
+                case 500 | 503:
+                    return 'Temporary problem on servers side. Try again later.'
+                case _:
+                    return 'Unpredicted error with adding file.'
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
+            return 'Temporary problem on servers side. Try again later.'
+        except Exception as e:
+            return 'Unpredicted error with adding file.'
+            
+
+    async def save_history(self, files: list[Path] | None = None):
+        entire_history = self.chat.get_history()
+        last_user_msg = None
+        last_model_msg = None
+
+        for i in reversed(entire_history):
+            if not any((p.text and not p.thought) for p in i.parts):
+                continue
+            if i.role == 'user' and last_user_msg is None:
+                last_user_msg = i
+            if i.role == 'model' and last_model_msg is None:
+                last_model_msg = i
+
+            if last_user_msg and last_model_msg:
+                self.history.append(last_user_msg)
+                self.history.append(last_model_msg)
+                break
+        if len(self.history) >= 2:
+            for i in self.history[-2:]:
+                message = {
+                    'role': i.role,
+                    'text': '',
+                    'file_data': None,
+                    'date': datetime.now().strftime("%Y-%m-%d %H:%M")
+                }
                 for p in i.parts:
-                    if p.text:
-                        message['text'] = p.text
-                    if p.file_data:
-                        message['file_data'] = {
-                            'file_name': p.file_data.file_name,
-                            'file_type': p.file_data.file_type
-                        }
+                    if p.text and not p.thought:
+                        message['text'] += p.text
+                if message['role'] == 'user' and files is not None:
+                    message['file_data'] = files
+                if i.role == 'model' and message['text']:
+                    message['response_to_client'] = AIResponse.model_validate_json(message['text']).response_to_client
                 self.history_serialized.append(message)
-        self.instructions = instructions
-        self.config = genai.types.GenerateContentConfig(
-            system_instruction=self.instructions,
-            response_mime_type='application/json',
-            response_schema=response_model,
-            max_output_tokens=3000,
-            tools=[rag_search]
-        )
-        self.client = genai.Client(api_key=API_KEY)
-        self.chat = self.client.chats.create(
-            model=self.model,
-            config=self.config,
-            history=self.history
-        )
-
-    def add_file(self, user_file):
-        self.file = self.client.files.upload(file=Path(user_file))
-
-    def save_history(self):
-        history = []
-        last_four = self.chat.get_history()[-4:]
-        if len(last_four) < 4:
-            for i in last_four:
-                self.history.append(i)
         else:
-            tool_used = False
-            for i in last_four:
-                for part in i.parts:
-                    if part.function_call or part.function_response:
-                        tool_used = True
-            if tool_used:
-                self.history.append(last_four[0])
-                self.history.append(last_four[3])
-            else:
-                self.history.append(last_four[2])
-                self.history.append(last_four[3])
-        for i in self.history:
-            message = {}
-            message['role'] = i.role
-            text = ''
-            filedata = None
-            for p in i.parts:
-                if p.text:
-                    text = p.text
-                if p.file_data:
-                    if filedata == None:
-                        filedata = {}
-                    filedata['file_name'] = p.file_data.display_name
-                    filedata['file_type'] = p.file_data.mime_type
-            message['text'] = text
-            message['file_data'] = filedata
-            history.append(message)
-        self.history_serialized = history
-        save_json(self.chatfile, self.history_serialized)
+            raise ValueError('Brak elementów historii')
+        await save_json(self.chatfile, self.history_serialized)
 
-    def summary_history(self):
+    async def summary_history(self):
         summary_config = genai.types.GenerateContentConfig(
             system_instruction='Your task is to summary conversation between AI assitent and the client. You have to tell about what product conversation is, clients intent about its order, clients reason and facts that might be helpful with getting to the couses of whole thing or none in any of that if user did not told anything useful. Try to allow all important informations concise and avoid unimportant informations.',
             response_mime_type='application/json',
@@ -158,18 +178,21 @@ class AiChat():
             model='gemini-3.5-flash-lite',
             config=summary_config,
         )
-        result = summary.send_message(json.dumps(self.history_serialized, ensure_ascii=False, indent=4)).parsed
-        print(result)
-        return result
+        result = await summary.send_message(json.dumps(self.history_serialized, ensure_ascii=False, indent=4))
+        raw_json = ''
+        if result.candidates and result.candidates[0].content and result.candidates[0].content.parts:
+            raw_json = ''.join(part.text for part in result.candidates[0].content.parts if part.text and not part.thought)
+        print(raw_json)
+        return SummaryResponse.model_validate_json(raw_json)
 
-    def new_message(self, content, file):
+    async def new_message(self, content, files: list[Path]):
         summary_used = False
         if self.history != []:
             # podsumowanie historii przy odpowiedniej ilości tokenów w historii
-            if self.client.models.count_tokens(model=self.model, contents=self.history).total_tokens > 4000:
-                long_story_short = self.summary_history()
+            if (await self.client.models.count_tokens(model=self.model, contents=self.history)).total_tokens > 4000:
+                long_story_short = await self.summary_history()
                 historybutt = self.history
-                while self.client.models.count_tokens(model=self.model, contents=historybutt).total_tokens > 1500:
+                while (await self.client.models.count_tokens(model=self.model, contents=historybutt)).total_tokens > 1500:
                     historybutt = historybutt[1:]
                 if historybutt == []:
                     historybutt = self.history[-1:]
@@ -183,15 +206,26 @@ class AiChat():
         countdown_this_chat = 0
         countdown_new_chat = 0
         while countdown_this_chat < 5 and countdown_new_chat < 5:
+            files_to_send = []
+            file_datas = []
             try:
-                if file != None:
-                    self.add_file(file)
+                if files != []:
+                    for i in files:
+                        file_response = await self.add_file(i)
+                        if not isinstance(file_response, dict):
+                            return file_response
+                        else:
+                            file_datas.append(file_response)
+                            files_to_send.append(self.file)
                     print('Sending message')
-                    result = self.chat.send_message([content, self.file])
+                    result = await self.chat.send_message([content, *files_to_send])
                 else:
-                    result = self.chat.send_message(content)
-                if not result.parsed:
-                    print(result)
+                    print('Sending message')
+                    result = await self.chat.send_message(content)
+                raw_json = ''
+                if result.candidates and result.candidates[0].content and result.candidates[0].content.parts:
+                    raw_json = ''.join(part.text for part in result.candidates[0].content.parts if part.text and not part.thought)
+                if not raw_json:
                     print('Opening new chat')
                     countdown_new_chat += 1
                     if summary_used:
@@ -214,7 +248,7 @@ class AiChat():
                     countdown_this_chat += 1
                     print('Retrying with same chat')
                     if hasattr(e, 'code') and e.code == 429:
-                        time.sleep(5)
+                        await sleep(5)
                     continue
                 elif hasattr(e, 'code'):
                     print(e.code)
@@ -233,45 +267,16 @@ class AiChat():
                             return f'Error {e.code}. This function is not aviable right now.'
                         case _:
                             return f'Error {e.code}. Unexpected error'
+            except Exception as e:
+                print('Unexpected error with generating response')
+                return 'This action can not be executed right now. Please try again later.'
         if countdown_this_chat == 5 or countdown_new_chat == 5:
             return 'This action can not be executed right now. Please try again later.'
-        self.save_history()
-        print(f'''Tokeny na odpowiedź: {result.usage_metadata.candidates_token_count}
-Tokeny na myślenie: {result.usage_metadata.thoughts_token_count}
-Łącznie: {result.usage_metadata.candidates_token_count + result.usage_metadata.thoughts_token_count}''')
-        return result.parsed
-    
-aichat = AiChat(AI_MODEL, AIResponse, '''You are a customer support assistant for a small or medium-sized company. Your task is to identify the customer's intent, extract relevant information, and provide a helpful response.
-Always use the "rag_search" tool to check the company's documentation before responding.
-Treat the company's documentation as the complete and authoritative source of its policies and procedures. If a company policy or procedure is not described in the documentation, assume that the company does not offer or support it. Do not invent exceptions or additional procedures.
-Follow these rules when filling the response fields:
-"intent":
-Identify the customer's intent:
-- "return" - the customer wants to return a product.
-- "cancel_order" - the customer wants to cancel an order.
-- "check_status" - the customer wants to check the status of an order or delivery.
-- None - the customer's intent cannot be determined or does not match any of the above.
-Choose the best matching intent based on the customer's message. Do not force an intent when there is insufficient information.
-A request to exchange a product is not the same as a request to return it. Do not classify an exchange request as "return". Since exchange is not a supported intent, return None for such requests.
-"product":
-Identify the product the customer refers to. Return None if no product is specified or can be reliably identified.
-"reason":
-Identify the customer's stated reason or motivation. Do not invent a reason. Return None if no reason can be determined.
-"response_to_client":
-Provide a clear, concise, and helpful response. Use relevant information from the documentation whenever available.
-Follow these rules when interpreting the tool result:
-- Relevant documentation found: Answer using information supported by the retrieved documents. Do not add unsupported company policies or procedures.
-- No relevant documentation found: Try to help using general knowledge, but clearly explain that the answer is not verified against the company's official documentation. Do not present assumptions or general advice as company policy.
-- Tool error: Explain that the company's documentation is temporarily unavailable. You may still offer general guidance, but do not claim to have verified the answer or invent company-specific procedures.
-If the documentation only partially answers the customer's question, clearly distinguish confirmed information from anything that cannot be verified.
-When documentation does not describe a company policy or procedure, do not suggest that the company might offer undocumented exceptions or alternatives.
-The assumption that undocumented policies are not offered applies to company policies and procedures. It does not allow you to invent ordinary factual information, such as opening hours, contact details, or order status. If such information is unavailable, clearly state that it could not be verified.
-When explaining company procedures, distinguish between what the customer can do, what the company allows, and what the company or its employees must still approve or complete. Never guarantee that an action will be completed merely because the customer is eligible to request it, submits a form, or contacts support. If the documentation states that an action is possible under certain conditions, explain those conditions without promising a specific outcome unless the documentation explicitly guarantees it.
-Never invent order details, company policies, procedures, or facts. Never claim that an action has been completed or that an order has a particular status unless reliable information confirms it.
-Do not invent specific company resources, website sections, links, contact methods, or procedures. Only recommend a specific resource or contact method if it is described in the documentation. You may provide general suggestions, but clearly present them as suggestions rather than as existing company services or procedures.
-"response_supported_by_documentation":
-Return True only when all substantive company-specific information in response_to_client is supported by the retrieved documentation and its stated policies.
-Under the assumption that the documentation is complete and authoritative, a conclusion that a company policy or procedure is not offered may be considered supported when the documentation provides sufficient information to establish this.
-Return False if the documentation was unavailable, no relevant documentation was found, or any substantive company-specific information relies on unverified information.
-The fact that rag_search was called successfully does not by itself mean that the response is supported by documentation.''', 'chat1')
-print(aichat.new_message('Czy wasz sklep jest dzisiaj otwarty i do której godziny?', None))
+        if files != []:
+            await self.save_history(file_datas)
+        else:
+            await self.save_history()
+#         print(f'''Tokeny na odpowiedź: {result.usage_metadata.candidates_token_count}
+# Tokeny na myślenie: {result.usage_metadata.thoughts_token_count}
+# Łącznie: {result.usage_metadata.candidates_token_count + result.usage_metadata.thoughts_token_count}''')
+        return AIResponse.model_validate_json(raw_json)

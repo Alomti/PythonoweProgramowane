@@ -28,17 +28,16 @@ client = genai.Client(
             attempts=1
         )
     )
-    )
+    ).aio
 
 def cosine_similarity(a, b):
     góra = sum(x * y for x, y in zip(a, b))
-
     kwadrat_z_a = math.sqrt(sum(x * x for x in a))
     kwadrat_z_b = math.sqrt(sum(x * x for x in b))
     dół = kwadrat_z_a * kwadrat_z_b
     return góra / dół
 
-def generate_embeddings(text, role):
+async def generate_embeddings(text, role):
     if role == 'document':
         content = f'''title: {text['title']}
 text: {text['content']}'''
@@ -47,7 +46,7 @@ text: {text['content']}'''
 query: {text}'''
     for i in range(3):
         try:
-            result = client.models.embed_content(
+            result = await client.models.embed_content(
                 model='gemini-embedding-2',
                 contents=content
             )
@@ -93,14 +92,14 @@ def load_documents():
     return documents
 
 
-def load_cache():
+async def load_cache():
     cache = docdir.parent / 'embeddings.json'
-    cache = read_json(cache)
+    cache = await read_json(cache)
     return cache
 
-def sync_embeddings():
+async def sync_embeddings():
     documents = load_documents()
-    cache = load_cache()
+    cache = await load_cache()
 
 
     doc_keys = {d['source']: d for d in documents}
@@ -120,7 +119,7 @@ def sync_embeddings():
     for p in paired:
         hash_text = hashlib.sha256(p['content'].encode("utf-8")).hexdigest()
         if hash_text != p['hash']:
-            new_emb = generate_embeddings(p, 'document')
+            new_emb = await generate_embeddings(p, 'document')
             if new_emb is None:
                 paired.remove(p)
                 # teraz print w przyszłości log tego przypadku i w GUI jak będzie to okienko mówiące o tym użytkownikowi
@@ -141,10 +140,10 @@ def sync_embeddings():
         paired.append(d)
         print(f'Nowy embedding dla nowego dokumentu {d['title']}')
 
-    save_json(docdir.parent / 'embeddings.json', paired)
+    await save_json(docdir.parent / 'embeddings.json', paired)
     return paired
 
-def rag_search(query: str) -> dict:
+async def rag_search(query: str) -> dict:
     """
     Searches the documentation using semantic similarity.
 
@@ -154,8 +153,8 @@ def rag_search(query: str) -> dict:
     Returns the two most similar documents when the search succeeds.
     Returns success=False and error details if the search fails.
     """
-    documents = sync_embeddings()
-    result = generate_embeddings(query, 'query')
+    documents = await sync_embeddings()
+    result = await generate_embeddings(query, 'query')
 
     if result is None:
         return {
@@ -181,4 +180,3 @@ def rag_search(query: str) -> dict:
         'documents': bests,
         'error': None
     }
-print(rag_search('Jak zwrócić niechciany produkt?'))

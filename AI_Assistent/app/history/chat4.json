@@ -1,0 +1,13 @@
+[
+    {
+        "role": "user",
+        "text": "hey, can u tell me if i can cancel my order of gummy duck that i ordered a month ago and still wasn't delivered?",
+        "file_data": null
+    },
+    {
+        "role": "model",
+        "text": "{\n  \"intent\": \"cancel_order\",\n  \"product\": \"gummy duck\",\n  \"reason\": \"ordered a month ago and still wasn't delivered\",\n  \"response_to_client\": \"You can cancel your order as long as it has not yet been handed over for shipment. To request a cancellation, please contact our customer support team and provide your order number so we can check your order's status.\",\n  \"response_supported_by_documentation\": true\n} ",
+        "file_data": null,
+        "response_to_client": "You can cancel your order as long as it has not yet been handed over for shipment. To request a cancellation, please contact our customer support team and provide your order number so we can check your order's status."
+    }
+]

@@ -1,24 +1,18 @@
 import asyncio
-import time
+import random
+import httpx
 
-async def example_async_action(t, c):
-    await asyncio.sleep(t)
-    print(c)
+async def f():
+    await asyncio.sleep(3)
+    return 'wynik'
 
 async def main():
-    start1 = time.perf_counter()
-    await example_async_action(2, 'A')
-    await example_async_action(2, 'B')
-    await example_async_action(2, 'C')
-    end1 = time.perf_counter()
-    start2 = time.perf_counter()
-    await asyncio.gather(
-        example_async_action(2, 'A'),
-        example_async_action(2, 'B'),
-        example_async_action(2, 'C')
-    )
-    end2 = time.perf_counter()
-    print(f'Po kolei: {end1 - start1}')
-    print(f'Na raz: {end2 - start2}')
-
-asyncio.run(main())
+    print('Rozpoczęcie funkcji głównej')
+    task = asyncio.create_task(f())
+    print('Wykonywanie ciągle funkcji głównej')
+    # Dowolny await
+    await asyncio.sleep(1)
+    print('Przez całą sekundę task się wykonywał a jeżeli doszło do momentu w którym czeka na coś z zewnątrz to teraz czeka piery to się wykonuje.')
+    task_result = await task
+    print('Przy await task kod poczekał aż task się wykona lub jeżeli sie zdążyło wykonać całe to po prostu przypisze zwróconą wartość do zmiennej.')
+    return task_result

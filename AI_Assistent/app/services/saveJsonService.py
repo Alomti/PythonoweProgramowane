@@ -1,28 +1,29 @@
 import json
 from pathlib import Path
 from google.genai import types
-def read_json(file: Path):
+import aiofiles
+
+async def read_json(file: Path | str):
+    file = Path(file)
     if not file.exists():
         file.touch()
     if file.stat().st_size == 0:
-        with open(file, 'w', encoding='utf-8') as f:
-            json.dump([], f)
-    with open(file, 'r', encoding='utf-8') as f:
-        content = json.load(f)
+        async with aiofiles.open(file, 'w', encoding='utf-8') as f:
+            await f.write('[]')
+    async with aiofiles.open(file, 'r', encoding='utf-8') as f:
+        content = await f.read()
+        content = json.loads(content)
         return content
 
-def save_json(file, content):
-    with open(file, 'w', encoding='utf-8') as f:
-        json.dump(content, f, ensure_ascii=False, indent=4)
+async def save_json(file: Path | str, content: str | list):
+    file = Path(file)
+    async with aiofiles.open(file, 'w', encoding='utf-8') as f:
+        content = json.dumps(content, indent=4, ensure_ascii=False)
+        await f.write(content)
 
-def load_history_from_json(file):
-    if not Path(file).exists():
-        return []
-    history = read_json(file)
-    if history == []:
-        return history
+def load_history_from_json(data: list):
     deserialized = []
-    for i in history:
+    for i in data:
         parts = []
         if i.get('text'):
             parts.append(
@@ -31,9 +32,10 @@ def load_history_from_json(file):
                 )
             )
         if i.get('file_data'):
+            names = ', '.join(f['file_name'] for f in i['file_data'])
             parts.append(
                 types.Part.from_text(
-                    text=f'Użyto pliku {i["file_data"]["file_name"]} ({i["file_data"]["file_type"]})'
+                    text=f'Użyto plików: {names}'
                 )
             )
         content = types.Content(

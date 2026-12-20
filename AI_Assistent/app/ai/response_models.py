@@ -5,7 +5,7 @@ class AIResponse(BaseModel):
     intent: Literal['return', 'cancel_order', 'check_status'] | None
     product: str | None
     reason: str | None
-    response_to_client: str | None
+    response_to_client: str
     response_supported_by_documentation: bool
 
 class SummaryResponse(BaseModel):
