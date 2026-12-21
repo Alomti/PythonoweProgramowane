@@ -54,7 +54,7 @@ class ChatWindow(QWidget):
         self.btn.setEnabled(False)
 
         self.add_message(text='Generowanie odpowiedzi...', sender='model', is_info=True)
-        response = await self.aichat.new_message(text, None)
+        response = await self.aichat.new_message(text, self.files)
         print('otrzymano odpowiedź')
         info = self.czat_layout.takeAt(self.czat_layout.count() - 2)
         widget = info.widget()
@@ -85,6 +85,7 @@ class ChatWindow(QWidget):
 
         input_window = QVBoxLayout()
         input_field = QHBoxLayout()
+        filebtns_layouts = QVBoxLayout()
 
         self.field = MessageInput()
         self.field.setFixedHeight(self.field.fontMetrics().lineSpacing() * 6 + 20)
@@ -93,7 +94,12 @@ class ChatWindow(QWidget):
         self.filedialogbtn = QPushButton()
         self.filedialogbtn.setText('Wybierz plik')
 
-        input_field.addWidget(self.filedialogbtn)
+        self.resetfilebtn = QPushButton()
+        self.resetfilebtn.setText('Zresetuj wybrane pliki')
+
+        filebtns_layouts.addWidget(self.filedialogbtn)
+        filebtns_layouts.addWidget(self.resetfilebtn)
+        input_field.addLayout(filebtns_layouts)
         input_field.addWidget(self.field)
 
         self.btn = QPushButton()
@@ -117,6 +123,7 @@ class ChatWindow(QWidget):
         self.btn.clicked.connect(self.send_message)
         self.field.sendRequest.connect(self.btn.animateClick)
         self.filedialogbtn.clicked.connect(self.addFile)
+        self.resetfilebtn.clicked.connect(self.zeroFile)
 
     def add_message(self, text, sender, orginal_time=False, is_info=False):
         match sender:
@@ -196,9 +203,12 @@ class ChatWindow(QWidget):
             self.desktop_path,
             ''
         )
-        
-        self.files.append(Path(file) for file in filedialog)
-        self.status_label.setText('Wybrano plik')
+
+        if filedialog:
+            self.files.extend(Path(file) for file in filedialog)
+            self.status_label.setText('Wybrano pliki')
+        else:
+            self.status_label.setText('Anulowano wybieranie pliku')
 
     def zeroFile(self):
         self.files = []

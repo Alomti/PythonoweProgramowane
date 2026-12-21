@@ -9,5 +9,24 @@
         "text": "{\n  \"intent\": \"cancel_order\",\n  \"product\": \"gummy duck\",\n  \"reason\": \"ordered a month ago and still wasn't delivered\",\n  \"response_to_client\": \"You can cancel your order as long as it has not yet been handed over for shipment. To request a cancellation, please contact our customer support team and provide your order number so we can check your order's status.\",\n  \"response_supported_by_documentation\": true\n} ",
         "file_data": null,
         "response_to_client": "You can cancel your order as long as it has not yet been handed over for shipment. To request a cancellation, please contact our customer support team and provide your order number so we can check your order's status."
+    },
+    {
+        "role": "user",
+        "text": "Do you have any pillow shets like this in stock?",
+        "file_data": [
+            {
+                "file_name": "images.png",
+                "mime_type": "image/png",
+                "file_uri": "https://generativelanguage.googleapis.com/v1beta/files/d1foxctvyrpn"
+            }
+        ],
+        "date": "2026-12-21 21:51"
+    },
+    {
+        "role": "model",
+        "text": "{\n  \"intent\": null,\n  \"product\": \"pillow sheets\",\n  \"reason\": null,\n  \"response_to_client\": \"I cannot verify whether we have these anime pillow sheets in stock because product inventory details are not available in our documentation. Please check our online shop catalog or contact customer support directly to inquire about product availability.\",\n  \"response_supported_by_documentation\": false\n} ",
+        "file_data": null,
+        "date": "2026-12-21 21:51",
+        "response_to_client": "I cannot verify whether we have these anime pillow sheets in stock because product inventory details are not available in our documentation. Please check our online shop catalog or contact customer support directly to inquire about product availability."
     }
 ]

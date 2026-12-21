@@ -268,7 +268,7 @@ class AiChat():
                         case _:
                             return f'Error {e.code}. Unexpected error'
             except Exception as e:
-                print('Unexpected error with generating response')
+                print(f'Unexpected error: "{e}" with generating response')
                 return 'This action can not be executed right now. Please try again later.'
         if countdown_this_chat == 5 or countdown_new_chat == 5:
             return 'This action can not be executed right now. Please try again later.'
